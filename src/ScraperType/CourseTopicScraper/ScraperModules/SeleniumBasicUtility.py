@@ -49,27 +49,19 @@ class SeleniumBasicUtility:
     def waitWebdriverToLoadTopicPage(self):
         try:
             self.logger.info("Waiting for webdriver to load topic page")
-            articlePageSelector = self.selectors["articlePage"]
-            generalPageSelector = self.selectors["generalPage"]
-            cloudLabOrProjectSelector = self.selectors[f'{self.configJson["moduleType"]}']
-            mockInterviewSelector = self.selectors["mockInterviewPage"]
+            # Wait for whichever page layout shows up first instead of trying each one in turn.
+            pageSelectors = [
+                self.selectors["articlePage"],
+                self.selectors["generalPage"],
+                self.selectors[f'{self.configJson["moduleType"]}'],
+                self.selectors["mockInterviewPage"],
+                self.selectors["lessonPage"],  # newer lesson and coding-problem layouts (e.g. Grokking the Coding Interview)
+            ]
             try:
-                try:
-                    try:
-                        WebDriverWait(self.browser, self.timeout+5).until(
-                            EC.visibility_of_element_located((By.XPATH, articlePageSelector)))
-                    except Exception as e:
-                        self.browser.save_screenshot("image.png")
-                        WebDriverWait(self.browser, self.timeout+5).until(
-                            EC.visibility_of_element_located((By.XPATH, generalPageSelector)))
-                except Exception as e:
-                    try:
-                        WebDriverWait(self.browser, self.timeout + 5).until(
-                            EC.visibility_of_element_located((By.XPATH, cloudLabOrProjectSelector)))
-                    except Exception as e:
-                        WebDriverWait(self.browser, self.timeout + 5).until(
-                            EC.visibility_of_element_located((By.XPATH, mockInterviewSelector)))
+                WebDriverWait(self.browser, (self.timeout + 5) * 2).until(
+                    EC.visibility_of_any_elements_located((By.XPATH, " | ".join(pageSelectors))))
             except Exception as e:
+                self.browser.save_screenshot("image.png")
                 lineNumber = e.__traceback__.tb_lineno
                 self.logger.error(f"SeleniumBasicUtility:waitWebdriverToLoadTopicPage: {lineNumber}: {e}")
                 return False

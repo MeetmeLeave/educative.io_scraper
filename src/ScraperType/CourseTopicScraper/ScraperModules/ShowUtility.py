@@ -124,6 +124,30 @@ class ShowUtility:
             raise Exception(f"ShowUtility:showHintsV2: {lineNumber}: {e}")
 
 
+    def showCollapsedSections(self):
+        # Newer lesson layout hides later sections (heading marked data-collapsed="true" plus a
+        # .collapsible-content block) with display:none until the reader opens them.
+        try:
+            self.logger.info("Showing collapsed sections")
+            script = """
+            var count = 0;
+            document.querySelectorAll("[data-collapsed='true'], .collapsible-content").forEach(el => {
+                if (el.style.display === 'none') { el.style.display = 'block'; count++; }
+                if (el.hasAttribute('data-collapsed')) el.setAttribute('data-collapsed', 'false');
+            });
+            return count;
+            """
+            count = self.browser.execute_script(script)
+            if count <= 0:
+                self.logger.info("No collapsed sections found")
+            else:
+                self.logger.info(f"Expanded {count} collapsed element(s)")
+                self.osUtils.sleep(2)
+        except Exception as e:
+            lineNumber = e.__traceback__.tb_lineno
+            raise Exception(f"ShowUtility:showCollapsedSections: {lineNumber}: {e}")
+
+
     def showSlides(self):
         try:
             self.logger.info("Showing slides")

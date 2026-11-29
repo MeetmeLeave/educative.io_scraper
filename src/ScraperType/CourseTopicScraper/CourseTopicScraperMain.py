@@ -376,6 +376,7 @@ class CourseTopicScraper:
             self.showUtils.showHints()
             self.showUtils.showHintsV2()
             self.showUtils.showSlides()
+            self.showUtils.showCollapsedSections()
             self.browserUtils.setWindowSize()
             self.browserUtils.scrollPage()
 

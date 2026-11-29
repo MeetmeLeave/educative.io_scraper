@@ -34,7 +34,8 @@
     "backButton": "Back",
     "expandAllButton": "//button[contains(., 'Expand All')]",
     "resizeHorizontalGlutter": "div[style*='30%'][style*='calc']",
-    "mockInterviewPage": "//div[contains(@class, 'learner-mode')]"
+    "mockInterviewPage": "//div[contains(@class, 'learner-mode')]",
+    "lessonPage": "//div[contains(@class, 'lessonPage_lesson-page') or contains(@class, 'problemPage_problemTabContent')]//h1"
   },
   "RemoveUtility": {
     "articleFooter": "(//div[@id='handleArticleScroll']//div[count(div)>=3])[1]/div[3]",
