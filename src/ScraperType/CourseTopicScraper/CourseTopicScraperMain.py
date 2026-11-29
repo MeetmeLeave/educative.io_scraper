@@ -324,8 +324,9 @@ class CourseTopicScraper:
             pageData = None
             retries = 1
 
-            while retries < 3:
-                self.logger.info(f"Trying to load webpage {retries} of 2")
+            maxAttempts = 3
+            while retries <= maxAttempts:
+                self.logger.info(f"Trying to load webpage {retries} of {maxAttempts}")
                 try:
                     '''Creates new tab and closes the older tab'''
                     originalWindow = self.browser.current_window_handle
@@ -333,21 +334,33 @@ class CourseTopicScraper:
                     newWindow = self.browser.current_window_handle
                     self.logger.info(f"{originalWindow} {newWindow}")
 
-                    self.browser.switch_to.window(originalWindow)
-                    self.browser.close()
+                    try:
+                        self.browser.switch_to.window(originalWindow)
+                        self.browser.close()
+                    except Exception as closeError:
+                        self.logger.warning(f"Could not close the previous tab: {closeError}")
 
                     self.browser.switch_to.window(newWindow)
                     # self.singleFileUtils.injectSingleFileViaCDP()
                     self.browser.get(topicUrl)
-                except:
+                except Exception:
                     self.logger.info("Page Loading Issue, pressing ESC to stop page load")
-                    self.browser.execute_script("window.stop();")
-                self.browser.set_window_size(1920, 1080)
-                if self.seleniumBasicUtils.waitWebdriverToLoadTopicPage():
-                    break
+                    try:
+                        self.browser.execute_script("window.stop();")
+                    except Exception as stopError:
+                        # The tab's renderer is frozen; the next attempt opens a fresh tab.
+                        self.logger.warning(f"Page is not responding, retrying in a new tab: {stopError}")
+                        retries += 1
+                        continue
+                try:
+                    self.browser.set_window_size(1920, 1080)
+                    if self.seleniumBasicUtils.waitWebdriverToLoadTopicPage():
+                        break
+                except Exception as waitError:
+                    self.logger.warning(f"Page is not responding, retrying in a new tab: {waitError}")
                 retries += 1
-                if retries == 3:
-                    raise Exception("Exception Caused: due to captcha or page load issue")
+            if retries > maxAttempts:
+                raise Exception("Exception Caused: due to captcha or page load issue")
             if "resizeHorizontalGlutter" in extraArgs and extraArgs["resizeHorizontalGlutter"]:
                 self.seleniumBasicUtils.resizeHorizontalGlutter()
             if "removeVScodeProjectWindow" in extraArgs and extraArgs["removeVScodeProjectWindow"]:
