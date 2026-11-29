@@ -22,6 +22,13 @@ class StartScraper:
                         """)
         try:
             progressQueue.put(("color", "green"))
+            if configJson["scraperType"] != "All-Course-Urls-Text-File-Generator":
+                if not configJson.get("courseUrlsFilePath"):
+                    raise Exception("Course URLs File Path is empty. In the GUI, click '...' next to "
+                                    "'Course URLs File Path' and select your urls.txt file.")
+                if not configJson.get("saveDirectory"):
+                    raise Exception("Save Directory is empty. In the GUI, click '...' next to "
+                                    "'Save Directory' and choose a folder for the output.")
             if configJson["scraperType"] == "All-Course-Urls-Text-File-Generator":
                 # AllCourseUrlsScraper(configJson, progressQueue).start()
                 SitemapExcelGenerator(configJson, progressQueue).start()

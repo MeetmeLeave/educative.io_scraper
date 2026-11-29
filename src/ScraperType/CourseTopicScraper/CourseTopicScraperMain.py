@@ -90,63 +90,88 @@ class CourseTopicScraper:
         self.logger.info("CourseTopicScraper Manual completed.")
 
 
+    def resolveCourseTopics(self, textFileUrl):
+        # Works out the course's lesson list: page URLs plus matching API URLs and names.
+        courseUrl = self.apiUtils.getCourseUrl(textFileUrl)
+
+        self.networkMonitor.browser = self.browser
+        self.apiUrls = self.networkMonitor.getAPIUrls()
+        courseApiUrlV2 = self.apiUtils.getCourseApiUrlFromNetworkUrls(self.apiUrls, courseUrl)
+        self.logger.info(f"Derived Course API URL from network capture: {courseApiUrlV2}")
+        try:
+            courseApiUrl = self.apiUtils.getAuthorAndCollectionId()
+        except Exception as e:
+            if not self.urlUtils.isCourseUrl(courseUrl):
+                raise
+            self.logger.warning(f"Could not read author/collection ids from the page ({e}); trying the course slug API.")
+            courseApiUrl = self.apiUtils.getCourseApiUrlFromSlug(courseUrl)
+        if not courseApiUrlV2:
+            self.logger.warning(
+                "Network capture did not yield a course API URL; "
+                "falling back to author/collection extraction."
+            )
+            self.logger.debug(f"Captured API URLs ({len(self.apiUrls)}): {self.apiUrls}")
+            courseApiUrlV2 = courseApiUrl
+        self.logger.info(f"Derived Course API URL from author/collection logic: {courseApiUrl}")
+
+        topicUrlsList, pathFolderName = self.apiUtils.getCourseTopicUrlsList(textFileUrl, courseUrl)
+        # Remove duplicates while preserving order
+        originalLen = len(topicUrlsList)
+        seen = set()
+        topicUrlsList = [url for url in topicUrlsList if not (url in seen or seen.add(url))]
+        if len(topicUrlsList) < originalLen:
+            duplicatesRemoved = originalLen - len(topicUrlsList)
+            self.logger.warning(f"Removed {duplicatesRemoved} duplicate URL(s) from topicUrlsList")
+        self.loginUtils.checkIfLoggedIn()
+        courseCollectionsJson = self.apiUtils.getCourseCollectionsJson(courseApiUrlV2, courseUrl)
+        topicApiUrlList = courseCollectionsJson['topicApiUrlList']
+        topicApiUrlListLen = len(topicApiUrlList)
+        topicUrlsListLen = len(topicUrlsList)
+        builtFromApi = False
+
+        self.logger.debug(f"Course Topic URLs: {topicUrlsList}")
+        self.logger.debug(f"Course Api Topic Urls: {topicApiUrlList}")
+        self.logger.debug(f"Course Collections JSON: {courseCollectionsJson}")
+        self.logger.info(f"API Urls: {topicApiUrlListLen} == {topicUrlsListLen} :Topic Urls")
+        if topicApiUrlListLen != topicUrlsListLen:
+            self.logger.warning(
+                f"Primary collection API count mismatch ({topicApiUrlListLen} != {topicUrlsListLen}). "
+                f"Trying fallback endpoint for topic API URLs."
+            )
+            if courseApiUrl != courseApiUrlV2:
+                courseCollectionsJson = self.apiUtils.getCourseCollectionsJson(courseApiUrl, courseUrl)
+            topicApiUrlListLen = len(courseCollectionsJson["topicApiUrlList"])
+
+            self.logger.info( f"API Urls: {topicApiUrlListLen} == {topicUrlsListLen} :Topic Urls")
+            if topicApiUrlListLen != topicUrlsListLen:
+                if not self.urlUtils.isCourseUrl(courseUrl) or not topicApiUrlListLen:
+                    raise Exception("CourseCollectionsJson and CourseTopicUrlsList Urls are not equal")
+                # The course page doesn't list exactly this course's lessons (PAL courses list none,
+                # some pages also link lessons of other courses). Build lesson URLs from the API's slugs.
+                courseSlug = courseUrl.split("?")[0].rstrip("/").split("/")[-1]
+                apiUrls = [f"https://www.educative.io/courses/{courseSlug}/{slug}?showContent=true"
+                           for slug in courseCollectionsJson["topicSlugList"]]
+                pageOnly = [u for u in topicUrlsList if u not in set(apiUrls)]
+                self.logger.warning(
+                    f"Page lists {topicUrlsListLen} lesson link(s), API lists {topicApiUrlListLen} lesson(s); "
+                    f"building lesson URLs from the API. {len(pageOnly)} page link(s) are not in this course's API "
+                    f"and will be skipped."
+                )
+                self.logger.debug(f"Page-only links: {pageOnly}")
+                topicUrlsList = apiUrls
+                builtFromApi = True
+
+        startIndex = topicUrlsList.index(textFileUrl) if textFileUrl in topicUrlsList else 0
+        return courseUrl, courseCollectionsJson, topicUrlsList, pathFolderName, startIndex, builtFromApi
+
+
     def scrapeCourseOrPath(self, textFileUrl):
         try:
-            courseUrl = self.apiUtils.getCourseUrl(textFileUrl)
-
-            self.networkMonitor.browser = self.browser
-            self.apiUrls = self.networkMonitor.getAPIUrls()
-            courseApiUrlV2 = self.apiUtils.getCourseApiUrlFromNetworkUrls(self.apiUrls, courseUrl)
-            self.logger.info(f"Derived Course API URL from network capture: {courseApiUrlV2}")
-            courseApiUrl = self.apiUtils.getAuthorAndCollectionId()
-            if not courseApiUrlV2:
-                self.logger.warning(
-                    "Network capture did not yield a course API URL; "
-                    "falling back to author/collection extraction."
-                )
-                self.logger.debug(f"Captured API URLs ({len(self.apiUrls)}): {self.apiUrls}")
-                courseApiUrlV2 = courseApiUrl
-            self.logger.info(f"Derived Course API URL from author/collection logic: {courseApiUrl}")
-
-            topicUrlsList, pathFolderName = self.apiUtils.getCourseTopicUrlsList(textFileUrl, courseUrl)
-            # Remove duplicates while preserving order
-            originalLen = len(topicUrlsList)
-            seen = set()
-            topicUrlsList = [url for url in topicUrlsList if not (url in seen or seen.add(url))]
-            if len(topicUrlsList) < originalLen:
-                duplicatesRemoved = originalLen - len(topicUrlsList)
-                self.logger.warning(f"Removed {duplicatesRemoved} duplicate URL(s) from topicUrlsList")
-            startIndex = topicUrlsList.index(textFileUrl) if textFileUrl in topicUrlsList else 0
-            self.loginUtils.checkIfLoggedIn()
-            courseCollectionsJson = self.apiUtils.getCourseCollectionsJson(courseApiUrlV2, courseUrl)
-            topicApiUrlList = courseCollectionsJson['topicApiUrlList']
+            courseUrl, courseCollectionsJson, topicUrlsList, pathFolderName, startIndex, builtFromApi = \
+                self.resolveCourseTopics(textFileUrl)
+            topicApiUrlList = courseCollectionsJson["topicApiUrlList"]
             topicApiNameList = courseCollectionsJson["topicNameList"]
-            topicApiUrlListLen = len(topicApiUrlList)
             topicUrlsListLen = len(topicUrlsList)
-
-            self.logger.debug(f"Course Topic URLs: {topicUrlsList}")
-            self.logger.debug(f"Course Api Topic Urls: {topicApiUrlList}")
-            self.logger.debug(f"Course Collections JSON: {courseCollectionsJson}")
-            self.logger.info(f"API Urls: {topicApiUrlListLen} == {topicUrlsListLen} :Topic Urls")
-            if topicApiUrlListLen != topicUrlsListLen:
-                self.logger.warning(
-                    f"Primary collection API count mismatch ({topicApiUrlListLen} != {topicUrlsListLen}). "
-                    f"Trying fallback endpoint for topic API URLs."
-                )
-                courseCollectionsJson = self.apiUtils.getCourseCollectionsJson(courseApiUrl, courseUrl)
-                topicApiUrlList  = courseCollectionsJson["topicApiUrlList"]
-                topicApiNameList = courseCollectionsJson["topicNameList"]
-                topicApiUrlListLen = len(topicApiUrlList)
-
-                self.logger.info( f"API Urls: {topicApiUrlListLen} == {topicUrlsListLen} :Topic Urls")
-                self.logger.debug(f"Course Topic URLs: {topicUrlsList}")
-                self.logger.debug(f"Course Api Topic Urls: {topicApiUrlList}")
-                if topicApiUrlListLen != topicUrlsListLen:
-                    apiUrlsSet = set(topicApiUrlList)
-                    topicUrlsSet = set(topicUrlsList)
-                    self.logger.debug(f"Extra API URLs (not in topic URLs): {apiUrlsSet - topicUrlsSet}")
-                    self.logger.debug(f"Extra in Topic URLs (not API URLs): {topicUrlsSet - apiUrlsSet}")
-                    raise Exception("CourseCollectionsJson and CourseTopicUrlsList Urls are not equal")
 
             courseTitle = self.fileUtils.filenameSlugify(courseCollectionsJson["courseTitle"])
             if pathFolderName:
@@ -169,10 +194,15 @@ class CourseTopicScraper:
                 Scraping Topic: {topicName}: {topicUrl}
                 """)
                 self.loginUtils.checkIfLoggedIn()
+                if builtFromApi and not self.apiUtils.lessonUrlStaysInCourse(topicUrl):
+                    continue
                 topicApiContentJson = self.apiUtils.getTopicApiContentJson(topicApiUrl)
                 if not topicApiContentJson:
                     url = topicUrl.split("/")
                     if not (url[-1] in ["assessment?showContent=true", "cloudlab?showContent=true", "project?showContent=true", "mock-interview?showContent=true"]):
+                        if builtFromApi:
+                            self.logger.warning(f"Skipping topic with no API content: {topicName}: {topicUrl}")
+                            continue
                         raise Exception("Cannot fetch content from Topic Api Url")
                 self.osUtils.sleep(10)
                 self.scrapeTopic(coursePath, topicName, topicApiContentJson, topicUrl)
@@ -371,12 +401,16 @@ class CourseTopicScraper:
                 quizTypes = ["Quiz", "StructuredQuiz"]
                 for componentIndex, component in enumerate(topicApiContentJson):
                     componentType = component["type"]
-                    if any(item in componentType for item in codeTypes) and "content" in component:
-                        self.codeUtils.downloadCodeFiles(courseTopicPath, component, codeComponentIndex)
-                        codeComponentIndex += 1
-                    elif any(item in componentType for item in quizTypes) and "content" in component:
-                        self.quizUtils.downloadQuizFiles(courseTopicPath, component, quizComponentIndex)
-                        quizComponentIndex += 1
+                    # The lesson page is already saved; a code/quiz file we can't parse shouldn't stop the run.
+                    try:
+                        if any(item in componentType for item in codeTypes) and "content" in component:
+                            self.codeUtils.downloadCodeFiles(courseTopicPath, component, codeComponentIndex)
+                            codeComponentIndex += 1
+                        elif any(item in componentType for item in quizTypes) and "content" in component:
+                            self.quizUtils.downloadQuizFiles(courseTopicPath, component, quizComponentIndex)
+                            quizComponentIndex += 1
+                    except Exception as componentError:
+                        self.logger.warning(f"Skipped saving {componentType} file for {topicName}: {componentError}")
                 self.logger.info(f"Code and Quiz Files Downloaded if found.")
         except Exception as e:
             lineNumber = e.__traceback__.tb_lineno

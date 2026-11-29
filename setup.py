@@ -12,6 +12,7 @@ class Setup:
         self.command = None
         self.pythonPrefix = "python3" if self.currentOS != "Windows" else "python"
         self.pipPrefix = "pip3" if self.currentOS != "Windows" else "pip"
+        self.venvPython = self.findVenvPython()
         self.rootDir = os.path.dirname(os.path.realpath(__file__))
         self.envPath = os.path.join(self.rootDir, "env")
         self.envActivation = ". env/bin/activate" if self.currentOS != "Windows" else r"env\Scripts\activate.bat"
@@ -20,6 +21,18 @@ class Setup:
         self.tempDirPath = os.path.join(self.rootDir, "tempDir")
         self.iconRoot = os.path.join(self.rootDir, "src", "Common")
         os.chdir(self.rootDir)
+
+
+    def findVenvPython(self):
+        # macOS's built-in python3 (3.9) ships Tk 8.5, whose buttons often ignore clicks
+        # on recent macOS. Prefer a newer Python (e.g. Homebrew's) for the virtual env.
+        if self.currentOS == "Windows":
+            return self.pythonPrefix
+        for version in ("3.13", "3.12", "3.11", "3.10"):
+            path = shutil.which(f"python{version}")
+            if path:
+                return path
+        return self.pythonPrefix
 
 
     def installVirtualEnvInLinux(self):
@@ -38,12 +51,12 @@ class Setup:
 
     def installDependencies(self):
         self.removeFolderIfExists(self.envPath)
-        self.command = f"{self.pythonPrefix} -m venv env && {self.envActivation} && {self.pipPrefix} install -r requirements.txt && exit"
+        self.command = f"\"{self.venvPython}\" -m venv env && {self.envActivation} && {self.pythonPrefix} -m pip install --upgrade pip && {self.pipPrefix} install -r requirements.txt && exit"
         if self.currentOS == "Linux":
             self.installTkinterInLinux()
             self.installPython3DevInLinux()
             self.installVirtualEnvInLinux()
-            self.command = f"virtualenv env && {self.envActivation} && {self.pipPrefix} install -r requirements.txt && exit"
+            self.command = f"virtualenv env && {self.envActivation} && {self.pythonPrefix} -m pip install --upgrade pip && {self.pipPrefix} install -r requirements.txt && exit"
         subprocess.run(self.command, shell=True)
 
 

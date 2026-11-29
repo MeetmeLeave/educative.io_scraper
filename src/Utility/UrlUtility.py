@@ -17,6 +17,10 @@ class UrlUtility:
 
     @staticmethod
     def getTopicUrlSelector(url):
+        if UrlUtility.isCourseUrl(url):
+            # Course landing page: match only this course's topic links, not every /courses/ link.
+            courseSlug = url.split("?")[0].rstrip("/").split("/")[-1]
+            return f"//a[contains(@href, 'courses/{courseSlug}/')]"
         url = url.split("/")
         if url[-1] in ["assessment?showContent=true", "cloudlab?showContent=true", "project?showContent=true", "mock-interview?showContent=true"]:
             url = url[:-1]

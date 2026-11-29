@@ -509,6 +509,10 @@ class ApiUtility:
             if isPalUrl:
                 return self.getCourseCollectionsJsonPal(primaryApiUrl, categoryType, courseType, jsonData)
             baseApiUrl = f"https://www.educative.io/api/collection/{authorId}/{collectionId}/page/"
+            # The API carries each lesson's real URL slug; titles don't always slugify to it.
+            pageSlugs = {str(k): v for k, v in (jsonData.get("page_slugs") or {}).items()}
+            def realSlug(item):
+                return item.get("slug") or pageSlugs.get(str(item.get("id"))) or slugify(item["title"])
             topicIdx = 0
             toc = []
             for category in categories:
@@ -518,8 +522,8 @@ class ApiUtility:
                         topicApiUrl = baseApiUrl + str(category["id"]) + f"?work_type={courseType}"
                         topicApiUrlList.append(topicApiUrl)
                         topicNameList.append(category["title"])
-                        topicSlugList.append(slugify(category["title"]))
-                        category_topic = {"index": topicIdx, "title": category["title"], "slug": slugify(category["title"]), "api_url": topicApiUrl}
+                        topicSlugList.append(realSlug(category))
+                        category_topic = {"index": topicIdx, "title": category["title"], "slug": realSlug(category), "api_url": topicApiUrl}
                         toc.append(category_topic)
                         topicIdx += 1
                     else:
@@ -530,8 +534,8 @@ class ApiUtility:
                             topicApiUrl = baseApiUrl + str(page["id"]) + f"?work_type={courseType}"
                             topicApiUrlList.append(topicApiUrl)
                             topicNameList.append(page["title"])
-                            topicSlugList.append(slugify(page["title"]))
-                            category_topic["topics"].append({"index": topicIdx, "title": page["title"], "slug": slugify(page["title"]), "api_url": topicApiUrl})
+                            topicSlugList.append(realSlug(page))
+                            category_topic["topics"].append({"index": topicIdx, "title": page["title"], "slug": realSlug(page), "api_url": topicApiUrl})
                             topicIdx += 1
 
             return {
@@ -587,6 +591,18 @@ class ApiUtility:
     def getCourseUrl(self, topicUrl):
         try:
             self.logger.info("Getting Course url")
+            if self.urlUtils.isCourseUrl(topicUrl):
+                # A course landing page has no "back to course" link to find, so use the URL as is.
+                self.logger.info(f"Provided URL is already a course URL: {topicUrl}")
+                try:
+                    self.browser.get(topicUrl)
+                    self.osUtils.sleep(10)
+                except:
+                    self.logger.info("Page Loading Issue, pressing ESC to stop page load")
+                    self.browser.execute_script("window.stop();")
+                courseUrl = self.urlUtils.appendShowContentQuery(topicUrl)
+                self.logger.info(f"Found Course URL: {courseUrl}")
+                return courseUrl
             try:
                 self.browser.get(topicUrl)
             except:
@@ -688,6 +704,41 @@ class ApiUtility:
         except Exception as e:
             lineNumber = e.__traceback__.tb_lineno
             raise Exception(f"ApiUtility:getAuthorAndCollectionId: {lineNumber}: {e}")
+
+
+    def getCourseApiUrlFromSlug(self, courseUrl):
+        # Some course pages no longer expose author/collection ids in page data, but every course
+        # answers at /api/collection/<course-slug>, and that payload carries both ids.
+        try:
+            courseSlug = courseUrl.split("?")[0].rstrip("/").split("/")[-1]
+            slugApiUrl = f"https://www.educative.io/api/collection/{courseSlug}?work_type=collection"
+            self.logger.info(f"Getting AuthorAndCollectionId from course slug API: {slugApiUrl}")
+            jsonData = self.getCourseApiContentJson(slugApiUrl)
+            jsonData = jsonData.get("details", jsonData)
+            resMap = {"authorId": str(jsonData["author_id"]), "collectionId": str(jsonData["collection_id"])}
+            self.logger.info(f"Found AuthorAndCollectionId from slug API {resMap}")
+            return self.urlUtils.getCourseApiCollectionListUrl(resMap)
+        except Exception as e:
+            lineNumber = e.__traceback__.tb_lineno
+            raise Exception(f"ApiUtility:getCourseApiUrlFromSlug: {lineNumber}: {e}")
+
+
+    def lessonUrlStaysInCourse(self, lessonUrl):
+        # Lesson URLs built from the API can redirect elsewhere (e.g. to an interview-prep page)
+        # when the lesson isn't served under this course. Those would save the wrong page.
+        coursePrefix = "/".join(lessonUrl.split("?")[0].split("/")[:5]) + "/"
+        finalUrl = self.browser.execute_async_script("""
+            const done = arguments[arguments.length - 1];
+            fetch(arguments[0], {method: 'GET', redirect: 'follow'})
+                .then(r => done(r.ok ? r.url : 'HTTP_' + r.status))
+                .catch(() => done(null));
+        """, lessonUrl)
+        if finalUrl is None:
+            return True  # couldn't check; let the normal scrape try
+        if not finalUrl.startswith(coursePrefix):
+            self.logger.warning(f"Skipping lesson that isn't served under this course ({finalUrl}): {lessonUrl}")
+            return False
+        return True
 
 
     def getPathFolderName(self):

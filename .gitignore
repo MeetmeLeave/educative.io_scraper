@@ -171,3 +171,5 @@ src/Main/MailNotify.py
 /downloaded_files/
 src/Utility/downloaded_files/driver_fixing.lock
 *.db
+/educative_scraper.db-wal
+/educative_scraper.db-shm

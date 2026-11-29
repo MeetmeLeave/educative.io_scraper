@@ -14,15 +14,21 @@ class TOCUtility:
         fileUtils = FileUtility()
         tocFinal = []
         topicIdx = 0
+        def topicFields(topic):
+            # Topics come as dicts {"index", "title", "api_url", ...}; older code used (index, title, api_url) tuples.
+            if isinstance(topic, dict):
+                return topic["index"], topic["title"], topic["api_url"]
+            return topic[0], topic[1], topic[2]
+
         for item in toc:
-            if type(item) is tuple: # level 1 is an topic
-                tocFinal.append(generateTopic(item[0], item[1], item[2], topicUrlsList[topicIdx]))
-                topicIdx +=1
-            elif type(item) is dict: # level 1 is a category
+            if isinstance(item, dict) and "category" in item: # level 1 is a category
                 category = {"category": item["category"], "topics": []}
                 tocFinal.append(category)
                 for top in item["topics"]:
-                    category["topics"].append(generateTopic(top[0], top[1], top[2], topicUrlsList[topicIdx]))
+                    category["topics"].append(generateTopic(*topicFields(top), topicUrlsList[topicIdx]))
                     topicIdx += 1
+            else: # level 1 is a topic
+                tocFinal.append(generateTopic(*topicFields(item), topicUrlsList[topicIdx]))
+                topicIdx += 1
         resultJson = json.dumps({"course": courseTitle, "url": courseUrl, "toc": tocFinal}, indent= 4)
         fileUtils.createTextFile(os.path.join(courseBasePath, "__toc__.json"), resultJson)

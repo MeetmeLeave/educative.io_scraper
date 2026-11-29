@@ -62,6 +62,9 @@ class QuizUtility:
                 questions = content["questions"]
                 self.generatedText = ""
                 for questionIndex, question in enumerate(questions):
+                    if "questionText" not in question:
+                        self.generatedText += self.formatQuestionV2(questionIndex, question)
+                        continue
                     questionText = question["questionText"]
                     questionOptions = question["questionOptions"]
                     questionOptionsText = ""
@@ -87,3 +90,29 @@ class QuizUtility:
         except Exception as e:
             lineNumber = e.__traceback__.tb_lineno
             raise Exception(f"QuizUtility:downloadQuiz: {lineNumber}: {e}")
+
+
+    @staticmethod
+    def formatQuestionV2(questionIndex, question):
+        # QuizWidget (content version 2): prompt / options[{id, label}] / correctIds / explanation / hint
+        correctIds = set(question.get("correctIds") or [])
+        optionsText = ""
+        for optionIndex, option in enumerate(question.get("options") or []):
+            correct = "Correct" if option.get("id") in correctIds else "Incorrect"
+            optionsText += f"""
+{optionIndex + 1}. {option.get("label", "")}
+{correct}
+----------------------------
+"""
+        extra = ""
+        if question.get("hint"):
+            extra += f"### Hint\n{question['hint']}\n"
+        if question.get("explanation"):
+            extra += f"### Explanation\n{question['explanation']}\n"
+        return f"""
+## Question {questionIndex + 1}
+{question.get("prompt", "")}
+### Options
+{optionsText}
+{extra}---------------------------------------------
+"""

@@ -30,6 +30,47 @@ class DownloadUtility:
         # self.updateDownloadUrlsInConfig()
 
 
+    def _downloadFile(self, url, outputPath, maxAttempts=10):
+        # Resumes from where it stopped if the connection drops (large Chrome zips often do).
+        total = None
+        for attempt in range(1, maxAttempts + 1):
+            done = os.path.getsize(outputPath) if os.path.exists(outputPath) else 0
+            if total is not None and done >= total:
+                return
+            headers = {"Range": f"bytes={done}-"} if done else {}
+            try:
+                with requests.get(url, headers=headers, stream=True, timeout=60) as response:
+                    if response.status_code == 416:
+                        return
+                    response.raise_for_status()
+                    if done and response.status_code != 206:
+                        done = 0
+                    if total is None:
+                        length = int(response.headers.get("Content-Length", 0))
+                        total = done + length if length else None
+                    with open(outputPath, "ab" if done else "wb") as f:
+                        for chunk in response.iter_content(chunk_size=1024 * 256):
+                            f.write(chunk)
+                            done += len(chunk)
+                            if total:
+                                self.updateProgress(done, total)
+                if total is None or done >= total:
+                    return
+            except (requests.RequestException, ConnectionError) as e:
+                if self.logger:
+                    self.logger.info(f"Download interrupted ({e}), resuming (attempt {attempt}/{maxAttempts})...")
+        raise Exception(f"Download failed after {maxAttempts} attempts: {url}")
+
+
+    def _extractZip(self, zipPath, outputFolder):
+        if self.osUtil.getCurrentOS() == "win":
+            with zipfile.ZipFile(zipPath, "r") as zip_ref:
+                zip_ref.extractall(outputFolder)
+        else:
+            # Python's zipfile drops symlinks and permissions, which breaks macOS .app bundles.
+            subprocess.check_call(["unzip", "-q", "-o", zipPath, "-d", outputFolder])
+
+
     def downloadChromeDriver(self, app, progressVar, configJson):
         self.app = app
         self.progressVar = progressVar
@@ -45,11 +86,10 @@ class DownloadUtility:
                                 OS: {self.osUtil.getCurrentOS()}
                             """)
 
-        wget.download(chromeDriverUrl, out=chromeDriverOutputPath, bar=self.updateProgress)
+        self._downloadFile(chromeDriverUrl, chromeDriverOutputPath)
         self.logger.debug("Download Complete now Extracting...")
-        with zipfile.ZipFile(chromeDriverOutputPath, "r") as zip_ref:
-            zip_ref.extractall(constants.chromeDriverFolderPath)
-            self.logger.info("Download and Extraction of Chromedriver completed.")
+        self._extractZip(chromeDriverOutputPath, constants.chromeDriverFolderPath)
+        self.logger.info("Download and Extraction of Chromedriver completed.")
 
         self.fileUtil.deleteFileIfExists(chromeDriverOutputPath)
         if self.osUtil.getCurrentOS() != "win":
@@ -76,11 +116,10 @@ class DownloadUtility:
                                 OS: {self.osUtil.getCurrentOS()}
                             """)
 
-        wget.download(chromeBinaryUrl, out=chromeBinaryOutputPath, bar=self.updateProgress)
+        self._downloadFile(chromeBinaryUrl, chromeBinaryOutputPath)
         self.logger.debug("Download Complete now Extracting...")
-        with zipfile.ZipFile(chromeBinaryOutputPath, "r") as zip_ref:
-            zip_ref.extractall(constants.chromeBinaryFolderPath)
-            self.logger.info("Download and Extraction of ChromeBinary completed.")
+        self._extractZip(chromeBinaryOutputPath, constants.chromeBinaryFolderPath)
+        self.logger.info("Download and Extraction of ChromeBinary completed.")
 
         self.fileUtil.deleteFileIfExists(chromeBinaryOutputPath)
         if self.osUtil.getCurrentOS() != "win":

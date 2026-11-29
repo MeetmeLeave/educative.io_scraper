@@ -230,15 +230,15 @@ class HomeScreen:
 
     def createHomeScreen(self, version):
         self.logger = Logger(self.configJson, "HomeScreen").logger
-        self.loggingLevelVar.trace("w", self.onConfigChange)
-        self.moduleTypeVar.trace("w", self.onConfigChange)
-        self.downloadTypeVar.trace("w", self.onConfigChange)
-        self.saveDirectoryVar.trace("w", self.onConfigChange)
-        self.logLevelDescVar.trace("w", self.onConfigChange)
-        self.scrapingMethodVar.trace("w", self.updateComboboxStates)
-        self.scraperTypeVar.trace("w", self.updateComboboxStates)
-        self.autoFixTextFile.trace("w", self.onConfigChange)
-        self.autoResumeScraper.trace("w", self.onConfigChange)
+        self.loggingLevelVar.trace_add("write", self.onConfigChange)
+        self.moduleTypeVar.trace_add("write", self.onConfigChange)
+        self.downloadTypeVar.trace_add("write", self.onConfigChange)
+        self.saveDirectoryVar.trace_add("write", self.onConfigChange)
+        self.logLevelDescVar.trace_add("write", self.onConfigChange)
+        self.scrapingMethodVar.trace_add("write", self.updateComboboxStates)
+        self.scraperTypeVar.trace_add("write", self.updateComboboxStates)
+        self.autoFixTextFile.trace_add("write", self.onConfigChange)
+        self.autoResumeScraper.trace_add("write", self.onConfigChange)
         self.logger.info("Creating Home Screen...")
 
         mainNotebook = ttk.Notebook(self.app)
@@ -413,7 +413,7 @@ class HomeScreen:
         self.startScraperButton = tk.Button(buttonActionFrame, text="Start Auto Scraper", command=self.startScraper,
                                             width=18)
         self.checkButtonStateVar.set(self.startScraperButton['state'])
-        self.checkButtonStateVar.trace("w", lambda *args: self.autoStartScraperOnConditions())
+        self.checkButtonStateVar.trace_add("write", lambda *args: self.autoStartScraperOnConditions())
         self.startScraperButton.bind("<Button-1>", self.trackUserClick)
         self.terminateProcessButton = tk.Button(buttonActionFrame, text="Stop Scraper/Close Browser",
                                                 command=self.terminateProcess,

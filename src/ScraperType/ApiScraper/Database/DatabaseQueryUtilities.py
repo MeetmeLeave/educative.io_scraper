@@ -1,3 +1,4 @@
+from typing import Optional
 from src.ScraperType.ApiScraper.APIScraperConstants import ASSET_SCAN_API_PATH_REGEX
 
 def page_id_from_api_url(api_url: str) -> str:
@@ -22,7 +23,7 @@ def urls_for_image(content: dict, author_id: str, collection_id: str, page_id: s
     return [f"/api/collection/{author_id}/{collection_id}/page/{page_id}/image/{image_id}"]
 
 
-def urls_for_public_image(content: dict, page_type: str, source_id: str) -> str | None:
+def urls_for_public_image(content: dict, page_type: str, source_id: str) -> Optional[str]:
     """
     Resolve an image path for public content pages (Answers / Blog / Newsletter).
     Returns a path string (no domain) or None if unresolvable.
