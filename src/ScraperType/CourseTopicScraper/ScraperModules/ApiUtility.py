@@ -334,13 +334,13 @@ class ApiUtility:
             topicIdx = 0
             toc = []
 
-            def appendTopic(topicId, topicTitle, authorId, collectionId, topicBucket=None):
+            def appendTopic(topicId, topicTitle, authorId, collectionId, topicBucket=None, realSlug=None):
                 nonlocal topicIdx
                 if topicId is None or not topicTitle:
                     return
                 baseApiUrl = f"https://www.educative.io/api/collection/{authorId}/{collectionId}/page/"
                 topicApiUrl = baseApiUrl + str(topicId) + f"?work_type={courseType}"
-                topicSlug = slugify(topicTitle)
+                topicSlug = realSlug or slugify(topicTitle)
 
                 topicApiUrlList.append(topicApiUrl)
                 topicNameList.append(topicTitle)
@@ -383,7 +383,7 @@ class ApiUtility:
                                 topicTitle = page.get("title", tocEntry.get("title", moduleTitle))
                                 authorId = page.get("author_id") or jsonData["author_id"]
                                 collectionId = page.get("collection_id") or jsonData["collection_id"]
-                                appendTopic(topicId, topicTitle, authorId, collectionId, moduleTopics)
+                                appendTopic(topicId, topicTitle, authorId, collectionId, moduleTopics, page.get("slug"))
                         else:
                             topicId = tocEntry.get("page_id", tocEntry.get("id"))
                             topicTitle = tocEntry.get("title", moduleTitle)
@@ -723,22 +723,48 @@ class ApiUtility:
             raise Exception(f"ApiUtility:getCourseApiUrlFromSlug: {lineNumber}: {e}")
 
 
-    def lessonUrlStaysInCourse(self, lessonUrl):
+    def lessonUrlStaysInCourse(self, lessonUrl, quiet=False):
         # Lesson URLs built from the API can redirect elsewhere (e.g. to an interview-prep page)
         # when the lesson isn't served under this course. Those would save the wrong page.
         coursePrefix = "/".join(lessonUrl.split("?")[0].split("/")[:5]) + "/"
-        finalUrl = self.browser.execute_async_script("""
-            const done = arguments[arguments.length - 1];
-            fetch(arguments[0], {method: 'GET', redirect: 'follow'})
-                .then(r => done(r.ok ? r.url : 'HTTP_' + r.status))
-                .catch(() => done(null));
-        """, lessonUrl)
-        if finalUrl is None:
-            return True  # couldn't check; let the normal scrape try
-        if not finalUrl.startswith(coursePrefix):
+        finalUrl = None
+        for attempt in range(2):  # a redirect is sometimes temporary; confirm before skipping
+            if attempt:
+                self.osUtils.sleep(3)
+            finalUrl = self.browser.execute_async_script("""
+                const done = arguments[arguments.length - 1];
+                fetch(arguments[0], {method: 'GET', redirect: 'follow', cache: 'no-store'})
+                    .then(r => done(r.ok ? r.url : 'HTTP_' + r.status))
+                    .catch(() => done(null));
+            """, lessonUrl)
+            if finalUrl is None or finalUrl.startswith(coursePrefix):
+                return True  # served under the course (or couldn't check; let the normal scrape try)
+        if not quiet:
             self.logger.warning(f"Skipping lesson that isn't served under this course ({finalUrl}): {lessonUrl}")
-            return False
-        return True
+        return False
+
+
+    def getSolutionUrlFromProblem(self, problemUrl):
+        # Opens a coding problem and clicks its "Solution" tab, which navigates to the solution lesson.
+        try:
+            self.browser.get(problemUrl)
+            self.osUtils.sleep(8)
+            before = self.browser.current_url
+            self.browser.execute_script("""
+                const tabs = [...document.querySelectorAll('div,button,a')].filter(
+                    x => x.children.length <= 2 && x.innerText && x.innerText.trim() === 'Solution');
+                const tab = tabs[tabs.length - 1];
+                if (tab) (tab.closest('button,a,[role=tab]') || tab).click();
+            """)
+            self.osUtils.sleep(6)
+            url = self.browser.current_url
+            if url != before and "/solution" in url:
+                self.logger.info(f"Found solution URL from the Solution tab: {url}")
+                return UrlUtility.appendShowContentQuery(url.split("?")[0])
+            self.logger.warning(f"Solution tab didn't open a solution page for: {problemUrl}")
+        except Exception as e:
+            self.logger.warning(f"Could not open the Solution tab for {problemUrl}: {e}")
+        return None
 
 
     def getPathFolderName(self):

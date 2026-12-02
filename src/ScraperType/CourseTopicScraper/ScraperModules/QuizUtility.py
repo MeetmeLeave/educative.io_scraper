@@ -71,8 +71,8 @@ class QuizUtility:
                     for optionIndex, option in enumerate(questionOptions):
                         optionText = option["text"]
                         explanation = ""
-                        if "explanation" in option:
-                            explanation = option["explanation"]["mdText"]
+                        if option.get("explanation"):
+                            explanation = option["explanation"].get("mdText") or ""
                         correct = "Correct" if "correct" in option and option["correct"] else "Incorrect"
                         questionOptionsText += f"""
 {optionIndex + 1}. {optionText}

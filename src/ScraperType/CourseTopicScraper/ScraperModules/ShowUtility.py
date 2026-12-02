@@ -229,7 +229,17 @@ class ShowUtility:
             callback(canvasCount);
             })();
             """
-            isPresentV2 = self.browser.execute_async_script(showSlidesV2JsScript)
+            # Lessons with long step-through animations can take minutes to click through, so allow up to
+            # 10 minutes here; if it still runs out, keep the slides shown so far instead of failing the run.
+            previousScriptTimeout = self.browser.timeouts.script
+            isPresentV2 = None
+            try:
+                self.browser.set_script_timeout(600)
+                isPresentV2 = self.browser.execute_async_script(showSlidesV2JsScript)
+            except Exception as e:
+                self.logger.warning(f"Stepping through slides didn't finish, keeping the slides shown so far: {str(e).splitlines()[0]}")
+            finally:
+                self.browser.set_script_timeout(previousScriptTimeout)
             if (isPresent and isPresent <= 0) or (isPresentV2 and isPresentV2 <= 0):
                 self.logger.info("No slides found")
             else:
