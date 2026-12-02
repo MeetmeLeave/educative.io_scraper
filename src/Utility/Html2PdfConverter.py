@@ -188,24 +188,42 @@ class BrowserSessionManager:
     def _initialize_browsers(self):
         """Initialize browser sessions"""
         print(f"Initializing browser session pool ({self.browser_count} browsers)...")
+        self.profile_dirs = {}
         for i in range(self.browser_count):
             try:
-                browser = Driver(
-                    undetectable=True, 
-                    user_data_dir=f"{self.config.user_data_dir}_{i}",
-                    binary_location=self.config.chrome_binary_path, 
-                    headless2=True,
-                    proxy=None, 
-                    chromium_arg=self.config.chrome_args,
-                    headed=False, 
-                    driver_version=self.config.chrome_driver_version
-                )
+                browser = self._new_browser(i)
                 self.browsers.put(browser)
                 print(f"  ✓ Browser session {i+1}/{self.browser_count} initialized")
             except Exception as e:
                 print(f"  ✗ Failed to initialize browser session {i+1}: {e}")
         print(f"Browser pool ready with {self.browsers.qsize()} sessions\n")
     
+    def _new_browser(self, index):
+        browser = Driver(
+            undetectable=True,
+            user_data_dir=f"{self.config.user_data_dir}_{index}",
+            binary_location=self.config.chrome_binary_path,
+            headless2=True,
+            proxy=None,
+            chromium_arg=self.config.chrome_args,
+            headed=False,
+            driver_version=self.config.chrome_driver_version
+        )
+        # A lesson that hangs shouldn't hold a browser for many minutes.
+        browser.set_page_load_timeout(120)
+        browser.set_script_timeout(120)
+        self.profile_dirs[id(browser)] = index
+        return browser
+
+    def replace_browser(self, browser):
+        """Quit a crashed or hung browser and start a fresh one on the same profile"""
+        index = self.profile_dirs.pop(id(browser), 0)
+        try:
+            browser.quit()
+        except Exception:
+            pass
+        return self._new_browser(index)
+
     def get_browser(self):
         """Get a browser session"""
         return self.browsers.get()
@@ -238,7 +256,9 @@ class PDFGenerator:
             "printBackground": True,
             "marginsType": 0,
             "paperWidth": self.config.pdf_paper_width,
-            "paperHeight": paper_height,
+            # Chrome refuses ("Printing failed") very tall pages; longer lessons print as several pages,
+            # which _merge_pdf_pages joins back into one.
+            "paperHeight": min(paper_height, 190),
             "marginTop": 0,
             "marginBottom": 0,
             "marginLeft": 0,
@@ -250,7 +270,13 @@ class PDFGenerator:
     def _calculate_paper_height_from_browser(self, browser):
         """Calculate optimal paper height from currently loaded browser page with smart markers"""
         time.sleep(self.config.page_load_timeout)
-        
+
+        self._expand_code_blocks(browser)
+        split_result = self._unsplit_problem_layout(browser)
+        if split_result:
+            paper_height_inches = max(split_result / 96, self.config.min_paper_height)
+            return paper_height_inches
+
         # Inject smart markers and get position data
         marker_result = browser.execute_script("""
             
@@ -460,6 +486,94 @@ class PDFGenerator:
         
         return paper_height_inches
 
+    def _expand_code_blocks(self, browser):
+        """
+        Code widgets show their code in a <pre> that scrolls inside a fixed-height box, so a PDF only got the
+        first ~15 lines. Let each such <pre> and the boxes around it grow to the full code.
+        """
+        browser.execute_script("""
+            document.querySelectorAll('pre').forEach(function (pre) {
+                if (pre.closest('.ace_editor') || pre.scrollHeight <= pre.clientHeight + 5) return;
+                var grow = function (e) {
+                    e.style.setProperty('height', 'auto', 'important');
+                    e.style.setProperty('max-height', 'none', 'important');
+                    e.style.setProperty('overflow', 'visible', 'important');
+                };
+                grow(pre);
+                pre.style.setProperty('white-space', 'pre-wrap', 'important');
+                // Walk up through the widget's fixed-height wrappers, stopping at the code widget's outer box.
+                var e = pre.parentElement;
+                for (var depth = 0; e && e !== document.body && depth < 14; depth++, e = e.parentElement) {
+                    grow(e);
+                    e.style.setProperty('min-height', '0', 'important');
+                    if (/code-container|multi-files|CodeEditorStyled|code-widget/i.test(e.className + '')) break;
+                }
+            });
+        """)
+
+    def _unsplit_problem_layout(self, browser):
+        """
+        Coding lessons (problem/solution pages) split the page into a text column and a code editor, each scrolling
+        inside a screen-high box, and hide the text column below 1024px wide, so a PDF page only showed the editor.
+        Lay the text column out as one long page, drop the editor column (its code is saved in the Codes folders),
+        and put the trim markers after the text. Returns the marker's Y position, or None for other layouts.
+        """
+        return browser.execute_script("""
+            var root = document.querySelector('[class*="problemPage_problemTabContent"]');
+            if (!root) return null;
+            var scrollers = Array.from(root.querySelectorAll('div')).filter(function (e) {
+                var oy = getComputedStyle(e).overflowY;
+                return (oy === 'auto' || oy === 'scroll') && e.scrollHeight > e.clientHeight + 20 && !e.closest('.ace_editor');
+            });
+            scrollers.sort(function (a, b) { return b.innerText.length - a.innerText.length; });
+            // Problem pages whose text fits on screen don't scroll; use the (narrow-screen hidden) text column itself.
+            var textCol = scrollers[0] || root.querySelector('[class*="tailwind-hidden"][class*="lg:flex"]');
+            if (!textCol) return null;
+            var flatten = function (e) {
+                e.style.setProperty('display', 'block', 'important');
+                e.style.setProperty('height', 'auto', 'important');
+                e.style.setProperty('max-height', 'none', 'important');
+                e.style.setProperty('min-height', '0', 'important');
+                e.style.setProperty('overflow', 'visible', 'important');
+                e.style.setProperty('width', '100%', 'important');
+                e.style.setProperty('max-width', 'none', 'important');
+                e.style.setProperty('position', 'static', 'important');
+            };
+            for (var e = textCol; e && e !== document.documentElement; e = e.parentElement) {
+                flatten(e);
+                if (e.parentElement) {
+                    Array.from(e.parentElement.children).forEach(function (sib) {
+                        if (sib !== e && sib.querySelector && sib.querySelector('.ace_editor, [class*="CodeEditorStyled"]')
+                                && !sib.contains(textCol)) {
+                            sib.style.setProperty('display', 'none', 'important');
+                        }
+                    });
+                }
+            }
+            document.documentElement.style.setProperty('height', 'auto', 'important');
+            document.documentElement.style.setProperty('overflow', 'visible', 'important');
+            // Code blocks scroll on their own and hints are collapsed to max-h-0; show them whole.
+            textCol.querySelectorAll('pre, [class*="overflow-scroll"], [class*="overflow-auto"], [class*="max-h-0"]').forEach(function (p) {
+                p.style.setProperty('max-height', 'none', 'important');
+                p.style.setProperty('height', 'auto', 'important');
+                p.style.setProperty('overflow', 'visible', 'important');
+                if (p.tagName === 'PRE') p.style.setProperty('white-space', 'pre-wrap', 'important');
+            });
+            ['nav', 'header', 'div[class*="PALBanner_container"]'].forEach(function (sel) {
+                document.querySelectorAll(sel).forEach(function (n) { if (!n.contains(textCol)) n.remove(); });
+            });
+            var marker = document.createElement('div');
+            marker.id = 'EDUCATIVE_PDF_TRIM_MARKER';
+            marker.style.cssText = 'position:relative;width:100%;height:15px;background:white;font-size:14px;line-height:15px;color:black;opacity:1;margin:5px 0;padding:2px;border:2px solid black;display:block;';
+            marker.innerHTML = 'EDUCATIVE_TRIM_POINT_MARKER_HERE';
+            var backup = document.createElement('div');
+            backup.style.cssText = 'position:relative;width:100%;height:12px;background:white;font-size:12px;line-height:12px;color:black;opacity:1;margin:3px 0;padding:2px;display:block;';
+            backup.textContent = '••TRIM••POINT••HERE••';
+            textCol.appendChild(marker);
+            textCol.appendChild(backup);
+            return backup.getBoundingClientRect().bottom + window.pageYOffset;
+        """)
+
     def _calculate_paper_height(self, browser, html_file):
         """Calculate optimal paper height based on content"""
         browser.get(f"file:///{html_file}")
@@ -604,6 +718,29 @@ class PDFGenerator:
                 output_pdf._fallback_reason = None
                 return output_pdf
         
+        # A single merged page taller than 14,400pt (200in) is beyond the PDF page-size limit: viewers and text
+        # extraction drop everything past it. Very long lessons therefore stay as several pages, and only the
+        # page holding the trim marker is trimmed (pages after it are blank leftovers).
+        if len(reader.pages) > 1 and sum(float(p.mediabox.height) for p in reader.pages) > 14400:
+            pages = list(reader.pages)
+            marker_page = len(pages) - 1
+            for i, page in enumerate(pages):
+                single = PdfWriter(); single.add_page(page); buf = io.BytesIO(); single.write(buf)
+                if SmartTrimmingUtility.extract_text_with_positions(buf.getvalue()) is not None:
+                    marker_page = i
+                    break
+            for page in pages[:marker_page]:
+                output_pdf.add_page(page)
+            single = PdfWriter(); single.add_page(pages[marker_page]); buf = io.BytesIO(); single.write(buf)
+            trimmed_pdf_bytes, used_fallback, fallback_reason = (
+                self._apply_smart_trimming(buf.getvalue(), browser) if self.config.trim_whitespace
+                else (buf.getvalue(), False, None))
+            output_pdf.add_page(PdfReader(io.BytesIO(trimmed_pdf_bytes)).pages[0])
+            output_pdf._fallback_used = used_fallback
+            output_pdf._fallback_reason = fallback_reason
+            print(f"Kept long page as {marker_page + 1} pages")
+            return output_pdf
+
         # For multiple pages, merge first then trim
         if len(reader.pages) > 1:
             # Calculate total height needed for all pages
@@ -850,18 +987,26 @@ class Html2PdfConverter:
             
             browser = browser_manager.get_browser()
             try:
-                # Check if this is a quiz file and handle differently
-                if self._is_quiz_file(html_file):
-                    print(f"[{thread_name}] 📝 Quiz detected: {base_name}")
-                    pdf_writer = self._create_quiz_pdf(html_file, browser)
-                    with open(temp_pdf_path, "wb") as f:
-                        pdf_writer.write(f)
-                else:
-                    print(f"[{thread_name}] 🔄 Starting: {base_name}")
-                    # Generate PDF using shared browser
-                    pdf_writer = self.pdf_generator.generate_single_pdf(html_file, browser)
-                    with open(temp_pdf_path, "wb") as f:
-                        pdf_writer.write(f)      
+                # If the browser crashed or hung, replace it and retry the lesson once, so one bad browser
+                # doesn't fail every lesson it picks up afterwards.
+                for attempt in range(2):
+                    try:
+                        # Check if this is a quiz file and handle differently
+                        if self._is_quiz_file(html_file):
+                            print(f"[{thread_name}] 📝 Quiz detected: {base_name}")
+                            pdf_writer = self._create_quiz_pdf(html_file, browser)
+                        else:
+                            print(f"[{thread_name}] 🔄 Starting: {base_name}")
+                            # Generate PDF using shared browser
+                            pdf_writer = self.pdf_generator.generate_single_pdf(html_file, browser)
+                        with open(temp_pdf_path, "wb") as f:
+                            pdf_writer.write(f)
+                        break
+                    except Exception as attempt_error:
+                        if attempt == 1:
+                            raise
+                        print(f"[{thread_name}] ⚠️ {base_name}: {str(attempt_error).splitlines()[0][:100]} - restarting this browser and retrying")
+                        browser = browser_manager.replace_browser(browser)
             finally:
                 browser_manager.return_browser(browser)
             
